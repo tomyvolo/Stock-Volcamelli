@@ -63,7 +63,17 @@ type transferIDInput struct {
 	TransferID string `json:"transferId" jsonschema:"id de la transferencia"`
 }
 
-// NewServer arma el servidor con las 7 herramientas.
+type transferListInput struct {
+	BranchID uint   `json:"branchId,omitempty" jsonschema:"id de la sucursal; si se pasa, solo las transferencias que salen de ella o llegan a ella"`
+	Status   string `json:"status,omitempty" jsonschema:"estado: SIN_STOCK, FALLIDA, RESERVADA, PROGRAMADA, EN_CURSO, COMPLETADA, RECHAZADA, CANCELADA o NO_REALIZADA"`
+}
+
+type movementsInput struct {
+	BranchID  uint `json:"branchId" jsonschema:"id de la sucursal; se obtiene con listar_sucursales"`
+	ProductID uint `json:"productId" jsonschema:"id del producto; se obtiene con buscar_producto"`
+}
+
+// NewServer arma el servidor con las 9 herramientas.
 func NewServer(box Toolbox) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "stock-volcamelli", Version: "1.0.0"}, nil)
 
@@ -96,6 +106,25 @@ func NewServer(box Toolbox) *mcp.Server {
 	add(box, server, "estado_transferencia", "Devuelve el estado y el detalle de una transferencia.",
 		func(in transferIDInput) call {
 			return call{method: http.MethodGet, path: "/api/transfers/" + url.PathEscape(in.TransferID)}
+		})
+	add(box, server, "listar_transferencias", "Lista las últimas 20 transferencias, de una sucursal o de todas, y opcionalmente solo las de un estado.",
+		func(in transferListInput) call {
+			query := url.Values{}
+			if in.BranchID != 0 {
+				query.Set("branchId", strconv.FormatUint(uint64(in.BranchID), 10))
+			}
+			if in.Status != "" {
+				query.Set("status", in.Status)
+			}
+			path := "/api/transfers"
+			if len(query) > 0 {
+				path += "?" + query.Encode()
+			}
+			return call{method: http.MethodGet, path: path}
+		})
+	add(box, server, "movimientos_producto", "Devuelve los últimos 20 movimientos de stock de un producto en una sucursal: las entradas y salidas por transferencias y por ajustes.",
+		func(in movementsInput) call {
+			return call{method: http.MethodGet, path: fmt.Sprintf("/api/branches/%d/products/%d/movements", in.BranchID, in.ProductID)}
 		})
 	return server
 }

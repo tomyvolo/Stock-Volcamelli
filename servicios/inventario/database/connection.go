@@ -19,6 +19,15 @@ func ConnectDB() *gorm.DB {
 	if err != nil {
 		log.Fatalf("no se pudo conectar al MySQL de Inventario: %v", err)
 	}
+	// Las dos instancias comparten la base, que acepta 151 conexiones. Sin tope, con 200 pedidos a la vez
+	// entre las dos las pasaban y MySQL respondía "Too many connections". Con 50 cada una quedan 100: los
+	// pedidos de más esperan una conexión libre en lugar de fallar.
+	sqlDB, err := db.DB()
+	if err != nil {
+		log.Fatalf("no se pudo configurar la conexión al MySQL de Inventario: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(50)
+	sqlDB.SetMaxIdleConns(50)
 	log.Println("Conectado a MySQL!")
 	return db
 }

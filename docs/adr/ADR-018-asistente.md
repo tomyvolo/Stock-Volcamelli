@@ -27,6 +27,8 @@ Para que un modelo de lenguaje opere el sistema usamos MCP (Model Context Protoc
 | `stock_bajo` | Productos con stock bajo en una sucursal | `GET /api/branches/{id}/stock?lowStock=true` |
 | `crear_transferencia` | Crea una transferencia | `POST /api/transfers` |
 | `estado_transferencia` | Estado y detalle de una transferencia | `GET /api/transfers/{id}` |
+| `listar_transferencias` | Las últimas 20 transferencias, de una sucursal o de todas, y opcionalmente de un estado | `GET /api/transfers?branchId={id}&status={estado}` |
+| `movimientos_producto` | Los últimos 20 movimientos de stock de un producto en una sucursal | `GET /api/branches/{id}/products/{id}/movements` |
 
 ### Permisos
 El servidor MCP llama al gateway con **el token del usuario que está chateando**. El asistente no tiene permisos propios: puede hacer exactamente lo que puede hacer ese usuario, y se aplican los mismos controles que a cualquier otro pedido: el gateway controla el rol y Transferencias controla la sucursal. Por ejemplo, un vendedor no puede crear por chat una transferencia que no sale de su sucursal ni llega a ella.
@@ -55,11 +57,14 @@ El Asistente habla con el modelo usando la API compatible con OpenAI, que ofrece
 Usamos el plan gratis de Groq, tanto para desarrollar como para la demo, así probamos siempre lo mismo que vamos a mostrar. Si sus límites se quedan cortos, pasamos a otro proveedor compatible, como Gemini, cambiando esas variables.
 
 ### Conversación
-El historial lo guarda el frontend y lo manda en cada mensaje (los últimos 20). El Asistente no guarda nada entre pedidos. Cada pregunta puede hacer como máximo 5 vueltas de herramientas; si el modelo no termina, responde que no pudo resolverlo.
+El historial lo guarda el frontend y lo manda en cada mensaje (los últimos 20). El Asistente no guarda nada entre pedidos. Cada pregunta puede hacer como máximo 5 vueltas de herramientas; si el modelo no termina, o termina sin escribir nada, responde que no pudo resolverlo.
 
 ### Cómo lo probamos
 - Las herramientas del servidor MCP se prueban como cualquier código, sin IA: se llama a la herramienta y se compara el resultado.
 - El ciclo del Asistente se prueba con un modelo falso que responde pedidos de herramientas armados de antemano, para comprobar que ejecuta lo que corresponde, que respeta el límite de vueltas y que nunca ejecuta `crear_transferencia` sin confirmación.
+
+## Alternativas que descartamos
+- Darle al asistente todas las operaciones del sistema. Se podía, porque las herramientas usan el token del usuario y el sistema ya controla los permisos. Pero los permisos dicen quién puede hacer algo, no que el modelo haya entendido bien: si en un ajuste confunde el producto o la sucursal, el disponible queda mal aunque el usuario tenga permiso para ajustar. Además, cada operación que cambia algo necesita su propia tarjeta de confirmación. Por eso dejamos una sola, crear transferencias, y lo demás (cancelar transferencias, ajustar stock y dar de alta o modificar usuarios, productos y sucursales) se hace desde las pantallas, donde el usuario ve exactamente lo que cambia. Sumar alguna más adelante es agregar una herramienta y su tarjeta, sin cambiar el resto.
 
 ## Consecuencias
 - Son dos servicios más (Asistente y servidor MCP), una ruta más en el gateway (`/api/assistant/*`) y una dependencia externa: el proveedor del modelo.

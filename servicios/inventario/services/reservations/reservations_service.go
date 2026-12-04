@@ -58,6 +58,15 @@ func (s *ReservationsService) Reserve(request reservations.ReservationModel) (re
 	var result reservations.ReservationModel
 	var changed []stock.StockRow
 	err := s.Repo.Transaction(func(tx stockRepo.StockChangesRepo) error {
+		// Primero bloqueamos la fila de stock y después buscamos la reserva. Así las reservas del mismo
+		// producto en el mismo origen esperan en fila desde el principio. Al revés, cada una bloqueaba
+		// el lugar de su reserva nueva antes de esperar el stock, y dos reservas al mismo tiempo se
+		// trababan entre sí (deadlock).
+		row, stockErr := tx.LockStock(request.ProductID, request.OriginBranchID)
+		if stockErr != nil && !errors.Is(stockErr, gorm.ErrRecordNotFound) {
+			return stockErr
+		}
+
 		existing, err := tx.LockReservation(request.TransferID)
 		if err == nil {
 			if existing.Status == reservations.StatusReleased {
@@ -70,8 +79,7 @@ func (s *ReservationsService) Reserve(request reservations.ReservationModel) (re
 			return err
 		}
 
-		row, err := tx.LockStock(request.ProductID, request.OriginBranchID)
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(stockErr, gorm.ErrRecordNotFound) {
 			// Sin fila de stock: o el producto no existe, o no tiene unidades en el origen.
 			if _, err := s.ProductsRepo.GetProductByID(request.ProductID); errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrProductNotFound
@@ -79,9 +87,6 @@ func (s *ReservationsService) Reserve(request reservations.ReservationModel) (re
 				return err
 			}
 			return ErrInsufficientStock
-		}
-		if err != nil {
-			return err
 		}
 		if row.Total-row.Reserved < request.Quantity {
 			return ErrInsufficientStock

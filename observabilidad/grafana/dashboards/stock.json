@@ -182,6 +182,23 @@
         "defaults": { "unit": "reqps" },
         "overrides": []
       }
+    },
+    {
+      "id": 11,
+      "title": "Rumbo y cola de errores en los últimos 5 minutos",
+      "description": "Fallas de Rumbo (no respondió, cortó la conexión o respondió 5xx; cada reintento cuenta), veces que se abrió el circuit breaker y mensajes que Inventario mandó a la cola de errores. En un día normal están en cero.",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 24, "x": 0, "y": 40 },
+      "targets": [
+        { "expr": "sum(increase(rumbo_errors_total[5m]))", "legendFormat": "fallas de Rumbo", "refId": "A" },
+        { "expr": "sum(increase(rumbo_circuit_opens_total[5m]))", "legendFormat": "aperturas del circuit breaker", "refId": "B" },
+        { "expr": "sum(increase(dead_letters_total{job=\"inventario\"}[5m]))", "legendFormat": "mensajes a la cola de errores", "refId": "C" }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "short", "min": 0, "decimals": 0 },
+        "overrides": []
+      }
     }
   ]
 }

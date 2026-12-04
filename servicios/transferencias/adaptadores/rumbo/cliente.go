@@ -27,6 +27,11 @@ const (
 	tiempoAbierto   = 30 * time.Second
 )
 
+// EsperasReintento son las esperas entre intentos cuando Rumbo no responde, corta la conexión o responde 5xx
+// (ADR-010): hasta 3 intentos, esperando 1 segundo y después 2. Todas las llamadas a Rumbo salen de los
+// procesos de fondo, así que el usuario no espera estos reintentos.
+var EsperasReintento = []time.Duration{1 * time.Second, 2 * time.Second}
+
 var (
 	erroresRumbo = promauto.NewCounter(prometheus.CounterOpts{
 		Name: "rumbo_errors_total",
@@ -45,6 +50,8 @@ type Cliente struct {
 	ClientSecret string
 	HTTP         *http.Client
 	Registro     puertos.Registro
+	// Esperas entre reintentos. Si está vacío se usan las de EsperasReintento; los tests ponen unas más cortas.
+	Esperas []time.Duration
 
 	mu         sync.Mutex
 	token      string
@@ -121,59 +128,81 @@ func (c *Cliente) esperar(retryAfter string) {
 	c.muCircuito.Unlock()
 }
 
-// obtenerToken devuelve el token guardado o pide uno nuevo si falta poco para que venza.
-func (c *Cliente) obtenerToken(renovar bool) (string, error) {
+// obtenerToken devuelve el token guardado o pide uno nuevo si falta poco para que venza. reintentable dice
+// si el error fue de Rumbo (no respondió o respondió 5xx) y vale la pena volver a intentar.
+func (c *Cliente) obtenerToken(renovar bool) (token string, reintentable bool, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !renovar && c.token != "" && time.Until(c.tokenVence) > time.Minute {
-		return c.token, nil
+		return c.token, false, nil
 	}
 
 	cuerpo, _ := json.Marshal(map[string]string{"client_id": c.ClientID, "client_secret": c.ClientSecret})
 	respuesta, err := c.HTTP.Post(c.BaseURL+"/auth/token", "application/json", bytes.NewReader(cuerpo))
 	if err != nil {
 		c.registrar(true)
-		return "", fmt.Errorf("%w: token: %v", puertos.ErrNoDisponible, err)
+		return "", true, fmt.Errorf("%w: token: %v", puertos.ErrNoDisponible, err)
 	}
 	defer respuesta.Body.Close()
 	if respuesta.StatusCode != http.StatusOK {
 		c.registrar(respuesta.StatusCode >= 500)
-		return "", fmt.Errorf("%w: Rumbo respondió %d al pedir el token", puertos.ErrNoDisponible, respuesta.StatusCode)
+		return "", respuesta.StatusCode >= 500, fmt.Errorf("%w: Rumbo respondió %d al pedir el token", puertos.ErrNoDisponible, respuesta.StatusCode)
 	}
 
-	var token struct {
+	var nuevo struct {
 		AccessToken      string `json:"access_token"`
 		ExpiraEnSegundos int    `json:"expira_en_segundos"`
 	}
-	if err := json.NewDecoder(respuesta.Body).Decode(&token); err != nil {
-		return "", fmt.Errorf("%w: token ilegible: %v", puertos.ErrNoDisponible, err)
+	if err := json.NewDecoder(respuesta.Body).Decode(&nuevo); err != nil {
+		return "", false, fmt.Errorf("%w: token ilegible: %v", puertos.ErrNoDisponible, err)
 	}
-	c.token = token.AccessToken
-	c.tokenVence = time.Now().Add(time.Duration(token.ExpiraEnSegundos) * time.Second)
-	return c.token, nil
+	c.token = nuevo.AccessToken
+	c.tokenVence = time.Now().Add(time.Duration(nuevo.ExpiraEnSegundos) * time.Second)
+	return c.token, false, nil
 }
 
-// pedir manda un pedido con el token. Si Rumbo responde 401, pide un token nuevo y reintenta una vez.
-// Devuelve el cuerpo y el código. Los errores de red, los 429 y los 5xx se devuelven como ErrNoDisponible,
-// para que el proceso de fondo reintente en la vuelta siguiente. esPrueba marca la consulta de cambios,
-// la única que pasa con el circuito medio abierto.
+// pedir manda un pedido a Rumbo y devuelve el cuerpo y el código. Si Rumbo no responde, corta la conexión o
+// responde 5xx, reintenta con backoff: hasta 3 intentos, esperando 1 y 2 segundos (ADR-010). Es seguro porque
+// las consultas no cambian nada y la reserva y la cancelación llevan Idempotency-Key: Rumbo no las aplica dos
+// veces. Cada intento fallido cuenta para el circuit breaker, y con el circuito abierto se deja de reintentar.
+// Si los intentos se acaban, devuelve ErrNoDisponible y el proceso de fondo vuelve a probar en su vuelta
+// siguiente. Un 429 no se reintenta: se respeta el Retry-After. esPrueba marca la consulta de cambios, la única
+// que pasa con el circuito medio abierto.
 func (c *Cliente) pedir(metodo, ruta string, cuerpo any, claveIdempotencia string, esPrueba bool) ([]byte, int, error) {
-	if err := c.permitir(esPrueba); err != nil {
-		return nil, 0, err
-	}
 	var datos []byte
 	if cuerpo != nil {
 		datos, _ = json.Marshal(cuerpo)
 	}
+	esperas := c.Esperas
+	if len(esperas) == 0 {
+		esperas = EsperasReintento
+	}
 
-	for intento := 0; intento < 2; intento++ {
-		token, err := c.obtenerToken(intento > 0)
-		if err != nil {
+	for intento := 0; ; intento++ {
+		if err := c.permitir(esPrueba); err != nil {
 			return nil, 0, err
+		}
+		leido, codigo, reintentable, err := c.intentar(metodo, ruta, datos, claveIdempotencia)
+		if !reintentable || intento >= len(esperas) {
+			return leido, codigo, err
+		}
+		c.Registro.Escribir("", "warn", fmt.Sprintf("Rumbo falló en %s %s (intento %d de %d), se reintenta en %v: %v",
+			metodo, ruta, intento+1, len(esperas)+1, esperas[intento], err))
+		time.Sleep(esperas[intento])
+	}
+}
+
+// intentar hace un intento del pedido. Si Rumbo responde 401, pide un token nuevo y prueba una vez más.
+// reintentable dice si falló Rumbo (no respondió o respondió 5xx), y no el pedido.
+func (c *Cliente) intentar(metodo, ruta string, datos []byte, claveIdempotencia string) (leido []byte, codigo int, reintentable bool, err error) {
+	for intento := 0; intento < 2; intento++ {
+		token, reintentable, err := c.obtenerToken(intento > 0)
+		if err != nil {
+			return nil, 0, reintentable, err
 		}
 		pedido, err := http.NewRequest(metodo, c.BaseURL+ruta, bytes.NewReader(datos))
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, false, err
 		}
 		pedido.Header.Set("Authorization", "Bearer "+token)
 		pedido.Header.Set("Content-Type", "application/json")
@@ -184,10 +213,10 @@ func (c *Cliente) pedir(metodo, ruta string, cuerpo any, claveIdempotencia strin
 		respuesta, err := c.HTTP.Do(pedido)
 		if err != nil {
 			c.registrar(true)
-			return nil, 0, fmt.Errorf("%w: %v", puertos.ErrNoDisponible, err)
+			return nil, 0, true, fmt.Errorf("%w: %v", puertos.ErrNoDisponible, err)
 		}
-		var leido bytes.Buffer
-		leido.ReadFrom(respuesta.Body)
+		var cuerpo bytes.Buffer
+		cuerpo.ReadFrom(respuesta.Body)
 		respuesta.Body.Close()
 
 		switch {
@@ -195,15 +224,15 @@ func (c *Cliente) pedir(metodo, ruta string, cuerpo any, claveIdempotencia strin
 			continue
 		case respuesta.StatusCode == http.StatusTooManyRequests:
 			c.esperar(respuesta.Header.Get("Retry-After"))
-			return nil, respuesta.StatusCode, fmt.Errorf("%w: Rumbo respondió 429 (Retry-After %s)",
+			return nil, respuesta.StatusCode, false, fmt.Errorf("%w: Rumbo respondió 429 (Retry-After %s)",
 				puertos.ErrNoDisponible, respuesta.Header.Get("Retry-After"))
 		case respuesta.StatusCode >= 500:
 			// 502, 503 y 504: Rumbo no pudo procesarlo o está despertando. Se reintenta con la misma clave.
 			c.registrar(true)
-			return nil, respuesta.StatusCode, fmt.Errorf("%w: Rumbo respondió %d", puertos.ErrNoDisponible, respuesta.StatusCode)
+			return nil, respuesta.StatusCode, true, fmt.Errorf("%w: Rumbo respondió %d", puertos.ErrNoDisponible, respuesta.StatusCode)
 		}
 		c.registrar(false)
-		return leido.Bytes(), respuesta.StatusCode, nil
+		return cuerpo.Bytes(), respuesta.StatusCode, false, nil
 	}
-	return nil, http.StatusUnauthorized, fmt.Errorf("%w: Rumbo rechazó el token nuevo", puertos.ErrNoDisponible)
+	return nil, http.StatusUnauthorized, false, fmt.Errorf("%w: Rumbo rechazó el token nuevo", puertos.ErrNoDisponible)
 }

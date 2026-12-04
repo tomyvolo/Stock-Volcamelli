@@ -1,0 +1,179 @@
+# Grafana carga estas alertas al iniciar (ADR-011). Se ven en Alerting > Alert rules, en la carpeta
+# Stock Volcamelli. No configuramos un canal de aviso: el estado de cada alerta se ve en Grafana.
+#
+# Cada regla tiene tres pasos: A es la consulta a Prometheus, B se queda con el último valor de cada serie
+# y C lo compara con el umbral. La alerta pasa a "Firing" si C se cumple durante el tiempo de "for".
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: stock-volcamelli
+    folder: Stock Volcamelli
+    interval: 30s
+    rules:
+      # Una por servicio: Prometheus no puede leer su /metrics. Con las dos instancias de Inventario en el
+      # mismo job, cada una tiene su propia alerta por la etiqueta instance.
+      - uid: servicio-caido
+        title: Servicio caído
+        condition: C
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severidad: alta
+        annotations:
+          summary: "No responde {{ $labels.instance }} ({{ $labels.job }})"
+          description: Prometheus no puede leer las métricas de este servicio hace más de 1 minuto.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: up
+              instant: true
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+
+      # Más del 1 % de 5xx en las cuatro consultas del contrato (docs/contracts/openapi.yaml).
+      - uid: inventario-con-errores
+        title: Inventario con errores
+        condition: C
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severidad: alta
+        annotations:
+          summary: Más del 1 % de las consultas del contrato responden 5xx
+          description: El objetivo es que el 99 % de las consultas del contrato respondan sin 5xx (ADR-011).
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: >-
+                sum(rate(requests_total{job="inventario", status=~"5..", route=~"/api/products|/api/products/:productId|/api/branches/:branchId/stock|/api/branches/:branchId/products/:productId/stock"}[1m]))
+                / sum(rate(requests_total{job="inventario", route=~"/api/products|/api/products/:productId|/api/branches/:branchId/stock|/api/branches/:branchId/products/:productId/stock"}[1m]))
+              instant: true
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0.01] }
+
+      # p95 de las mismas consultas arriba de 500 ms.
+      - uid: inventario-lento
+        title: Inventario lento
+        condition: C
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severidad: media
+        annotations:
+          summary: El p95 de las consultas del contrato pasa los 500 ms
+          description: El objetivo es que el 95 % de las consultas del contrato respondan en menos de 500 ms (ADR-011).
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: >-
+                histogram_quantile(0.95, sum by (le) (rate(request_duration_seconds_bucket{job="inventario", route=~"/api/products|/api/products/:productId|/api/branches/:branchId/stock|/api/branches/:branchId/products/:productId/stock"}[1m])))
+              instant: true
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0.5] }
+
+      # Se abrió el circuit breaker de Rumbo: falló 5 veces seguidas y Transferencias dejó de llamarlo.
+      - uid: rumbo-no-responde
+        title: Rumbo no responde
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severidad: media
+        annotations:
+          summary: Se abrió el circuit breaker de Rumbo
+          description: >-
+            Rumbo falló 5 veces seguidas. Las transferencias se siguen creando y quedan RESERVADA; los procesos
+            de fondo las mandan a Rumbo cuando vuelve (ADR-010).
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: sum(increase(rumbo_circuit_opens_total[5m]))
+              instant: true
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+
+      # Inventario mandó al menos un mensaje a la cola de errores: hay que revisarlo a mano en RabbitMQ.
+      - uid: cola-de-errores
+        title: Cola de errores con mensajes
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severidad: media
+        annotations:
+          summary: Inventario mandó mensajes a la cola de errores
+          description: >-
+            Hay eventos que no se pudieron procesar. Se revisan en RabbitMQ (http://localhost:15672) y en los logs
+            de error de Inventario.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: sum(increase(dead_letters_total{job="inventario"}[5m]))
+              instant: true
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }

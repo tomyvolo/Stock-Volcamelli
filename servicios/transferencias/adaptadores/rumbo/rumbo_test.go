@@ -46,7 +46,10 @@ func nuevoCliente(t *testing.T, responder func(w http.ResponseWriter, r *http.Re
 	prueba := &rumboDePrueba{responder: responder}
 	servidor := httptest.NewServer(prueba)
 	t.Cleanup(servidor.Close)
-	return &Cliente{BaseURL: servidor.URL, ClientID: "id", ClientSecret: "secreto", HTTP: servidor.Client(), Registro: registroVacio{}}, prueba
+	// Las mismas cantidad de reintentos que en el sistema, pero con esperas cortas para que los tests no tarden.
+	esperas := []time.Duration{time.Millisecond, time.Millisecond}
+	return &Cliente{BaseURL: servidor.URL, ClientID: "id", ClientSecret: "secreto", HTTP: servidor.Client(),
+		Registro: registroVacio{}, Esperas: esperas}, prueba
 }
 
 func responderJSON(w http.ResponseWriter, codigo int, cuerpo string) {
@@ -222,6 +225,55 @@ func TestPedir_DemasiadosPedidos(t *testing.T) {
 
 	if !errors.Is(primero, puertos.ErrNoDisponible) || !errors.Is(segundo, puertos.ErrNoDisponible) || len(prueba.pedidos) != 1 {
 		t.Errorf("Se esperaba esperar sin volver a llamar, pero se obtuvo %v, %v y %d pedidos", primero, segundo, len(prueba.pedidos))
+	}
+}
+
+// Si Rumbo falla y después responde, el reintento reserva con la misma Idempotency-Key, así Rumbo no
+// reserva dos veces aunque el primer pedido le haya llegado.
+func TestPedir_ReintentaSiRumboFalla(t *testing.T) {
+	// Los dos primeros pedidos fallan, como cuando Rumbo está despertando, y el tercero reserva.
+	intentos := 0
+	cliente, prueba := nuevoCliente(t, func(w http.ResponseWriter, r *http.Request) {
+		intentos++
+		if intentos < 3 {
+			problemaJSON(http.StatusServiceUnavailable, "SERVICIO_NO_DISPONIBLE")(w, r)
+			return
+		}
+		responderJSON(w, http.StatusCreated, trasladoProgramado)
+	})
+
+	n, err := cliente.Reservar(transferenciaConFranja())
+
+	if err != nil || n.Estado != dominio.Programada || len(prueba.pedidos) != 3 {
+		t.Fatalf("Se esperaba reservar al tercer intento, pero se obtuvo %v (%s) con %d pedidos", err, n.Estado, len(prueba.pedidos))
+	}
+	clave := prueba.pedidos[0].Header.Get("Idempotency-Key")
+	for i, pedido := range prueba.pedidos {
+		if pedido.Header.Get("Idempotency-Key") != clave {
+			t.Errorf("El intento %d tenía que llevar la misma clave %q, pero llevó %q", i+1, clave, pedido.Header.Get("Idempotency-Key"))
+		}
+	}
+}
+
+// Si Rumbo falla las 3 veces, devolvemos ErrNoDisponible y el proceso de fondo prueba en su vuelta siguiente.
+func TestPedir_SeAcabanLosIntentos(t *testing.T) {
+	cliente, prueba := nuevoCliente(t, problemaJSON(http.StatusBadGateway, "SERVICIO_NO_DISPONIBLE"))
+
+	_, err := cliente.Franjas(time.Now())
+
+	if !errors.Is(err, puertos.ErrNoDisponible) || len(prueba.pedidos) != 3 {
+		t.Errorf("Se esperaban 3 intentos y ErrNoDisponible, pero se obtuvo %v con %d pedidos", err, len(prueba.pedidos))
+	}
+}
+
+// Un error del pedido (4xx) no se reintenta: Rumbo está andando y repetir el mismo pedido no lo arregla.
+func TestPedir_ErrorDelPedidoNoSeReintenta(t *testing.T) {
+	cliente, prueba := nuevoCliente(t, problemaJSON(http.StatusUnprocessableEntity, "EXCEDE_CAPACIDAD"))
+
+	_, err := cliente.Reservar(transferenciaConFranja())
+
+	if !errors.Is(err, puertos.ErrRechazoDelPedido) || len(prueba.pedidos) != 1 {
+		t.Errorf("Se esperaba un solo pedido y ErrRechazoDelPedido, pero se obtuvo %v con %d pedidos", err, len(prueba.pedidos))
 	}
 }
 

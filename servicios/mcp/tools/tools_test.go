@@ -84,7 +84,7 @@ func text(result *mcp.CallToolResult) string {
 	return result.Content[0].(*mcp.TextContent).Text
 }
 
-func TestListTools_HasTheSeven(t *testing.T) {
+func TestListTools_HasTheNine(t *testing.T) {
 	session := connect(t, &fakeGateway{}, &fakeLogs{}, token)
 
 	result, err := session.ListTools(context.Background(), nil)
@@ -93,7 +93,8 @@ func TestListTools_HasTheSeven(t *testing.T) {
 		t.Fatalf("No se pudieron listar: %v", err)
 	}
 	want := map[string]bool{"buscar_producto": true, "listar_sucursales": true, "usuarios_sucursal": true, "consultar_stock": true,
-		"stock_bajo": true, "crear_transferencia": true, "estado_transferencia": true}
+		"stock_bajo": true, "crear_transferencia": true, "estado_transferencia": true, "listar_transferencias": true,
+		"movimientos_producto": true}
 	if len(result.Tools) != len(want) {
 		t.Errorf("Se esperaban %d herramientas, pero hay %d", len(want), len(result.Tools))
 	}
@@ -122,6 +123,9 @@ func TestTools_CallTheRightRoute(t *testing.T) {
 		{"consultar_stock", map[string]any{"branchId": 1, "productId": 3}, "GET", "/api/branches/1/products/3/stock"},
 		{"stock_bajo", map[string]any{"branchId": 1}, "GET", "/api/branches/1/stock?lowStock=true"},
 		{"estado_transferencia", map[string]any{"transferId": "abc/1"}, "GET", "/api/transfers/abc%2F1"},
+		{"listar_transferencias", map[string]any{}, "GET", "/api/transfers"},
+		{"listar_transferencias", map[string]any{"branchId": 1, "status": "RESERVADA"}, "GET", "/api/transfers?branchId=1&status=RESERVADA"},
+		{"movimientos_producto", map[string]any{"branchId": 1, "productId": 3}, "GET", "/api/branches/1/products/3/movements"},
 		{"crear_transferencia", map[string]any{"productId": 1, "quantity": 4, "originBranchId": 1, "destinationBranchId": 2}, "POST", "/api/transfers"},
 	}
 	for _, c := range cases {

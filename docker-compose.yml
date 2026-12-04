@@ -2,8 +2,11 @@
 # Las claves se leen del archivo .env (ver .env.example), que no se sube al repositorio.
 name: stock-volcamelli
 
+# Todos los contenedores tienen restart: unless-stopped. Si uno se cierra (por ejemplo, porque arrancó antes que
+# su base), Docker lo vuelve a levantar solo; no lo hace si lo apagamos nosotros con docker compose stop.
 services:
   gateway:
+    restart: unless-stopped
     build: ./gateway
     # Un proceso init le pasa a Go la señal de apagado: sin él, Docker espera 10 segundos antes de cortarlo.
     init: true
@@ -49,6 +52,7 @@ services:
 
   # Frontend: React compilado con Vite y servido por NGINX, que le pasa /api al gateway.
   frontend:
+    restart: unless-stopped
     build: ./frontend
     ports:
       - "8000:80"
@@ -57,6 +61,7 @@ services:
         condition: service_started
 
   usuarios:
+    restart: unless-stopped
     build: ./servicios/usuarios
     init: true
     environment:
@@ -81,6 +86,7 @@ services:
       retries: 5
 
   sucursales:
+    restart: unless-stopped
     build: ./servicios/sucursales
     init: true
     environment:
@@ -105,6 +111,7 @@ services:
 
   # Una sola instancia: sus procesos de fondo (mandar pedidos a Rumbo y consultar sus cambios) no se pueden duplicar.
   transferencias:
+    restart: unless-stopped
     build: ./servicios/transferencias
     init: true
     environment:
@@ -124,7 +131,7 @@ services:
       mongo-transferencias:
         condition: service_healthy
       rabbitmq:
-        condition: service_started
+        condition: service_healthy
       mysql-logs:
         condition: service_healthy
       nginx:
@@ -139,6 +146,7 @@ services:
 
   # Una sola instancia: los navegadores conectados viven en su memoria (ADR-019).
   tiempo-real:
+    restart: unless-stopped
     build: ./servicios/tiempo-real
     init: true
     environment:
@@ -149,7 +157,7 @@ services:
       mysql-logs:
         condition: service_healthy
       rabbitmq:
-        condition: service_started
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8085/health"]
       interval: 10s
@@ -159,6 +167,7 @@ services:
   # Servidor MCP: expone las herramientas del asistente. Cada una llama a la API por el gateway, con el
   # token del usuario que está chateando (ADR-018).
   mcp:
+    restart: unless-stopped
     build: ./servicios/mcp
     init: true
     environment:
@@ -177,6 +186,7 @@ services:
   # Asistente: le manda la pregunta al modelo y ejecuta las herramientas por MCP. Sin MODEL_API_KEY en el .env
   # arranca igual y el chat responde que el asistente no está disponible (ADR-018).
   asistente:
+    restart: unless-stopped
     build: ./servicios/asistente
     init: true
     environment:
@@ -199,6 +209,7 @@ services:
 
   # Las dos instancias de Inventario usan el mismo Dockerfile, el mismo código y la misma base.
   inventario1:
+    restart: unless-stopped
     build: ./servicios/inventario
     init: true
     environment:
@@ -218,7 +229,7 @@ services:
       mysql-logs:
         condition: service_healthy
       rabbitmq:
-        condition: service_started
+        condition: service_healthy
       solr:
         condition: service_healthy
     healthcheck:
@@ -228,6 +239,7 @@ services:
       retries: 5
 
   inventario2:
+    restart: unless-stopped
     build: ./servicios/inventario
     init: true
     environment:
@@ -243,7 +255,7 @@ services:
       mysql-logs:
         condition: service_healthy
       rabbitmq:
-        condition: service_started
+        condition: service_healthy
       solr:
         condition: service_healthy
     healthcheck:
@@ -254,6 +266,7 @@ services:
 
   # NGINX reparte los pedidos entre las dos instancias de Inventario. Desde afuera no se ve.
   nginx:
+    restart: unless-stopped
     image: nginx:alpine
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
@@ -263,6 +276,7 @@ services:
 
   # Un MySQL por servicio, y uno aparte solo para los logs.
   mysql-usuarios:
+    restart: unless-stopped
     image: mysql:8.4
     # Solo para abrir las bases desde la compu (por ejemplo con Workbench); no quedan abiertas a la red.
     ports:
@@ -283,6 +297,7 @@ services:
       start_period: 60s
 
   mysql-sucursales:
+    restart: unless-stopped
     image: mysql:8.4
     ports:
       - "127.0.0.1:3311:3306"
@@ -302,6 +317,7 @@ services:
       start_period: 60s
 
   mysql-inventario:
+    restart: unless-stopped
     image: mysql:8.4
     ports:
       - "127.0.0.1:3308:3306"
@@ -321,6 +337,7 @@ services:
       start_period: 60s
 
   mysql-logs:
+    restart: unless-stopped
     image: mysql:8.4
     ports:
       - "127.0.0.1:3309:3306"
@@ -329,10 +346,13 @@ services:
       MYSQL_DATABASE: ${LOGS_DB_NAME}
       MYSQL_USER: ${LOGS_DB_USER}
       MYSQL_PASSWORD: ${LOGS_DB_PASSWORD}
+      # Clave del usuario de solo lectura de Grafana, que crea 002_grafana_reader.sh.
+      GRAFANA_MYSQL_PASSWORD: ${GRAFANA_MYSQL_PASSWORD:?falta GRAFANA_MYSQL_PASSWORD en .env}
     volumes:
       - mysql_logs_data:/var/lib/mysql
-      # Crea la tabla app_logs y el usuario de solo lectura de Grafana.
+      # Crean la tabla app_logs y el usuario de solo lectura de Grafana.
       - ./observabilidad/mysql/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+      - ./observabilidad/mysql/002_grafana_reader.sh:/docker-entrypoint-initdb.d/002_grafana_reader.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "mysql -h 127.0.0.1 -u $${MYSQL_USER} -p$${MYSQL_PASSWORD} $${MYSQL_DATABASE} -e 'SELECT 1 FROM app_logs LIMIT 1' >/dev/null 2>&1"]
       interval: 5s
@@ -342,6 +362,7 @@ services:
 
   # Base de Transferencias: un documento por transferencia, con su historial.
   mongo-transferencias:
+    restart: unless-stopped
     image: mongo:7
     ports:
       - "127.0.0.1:27017:27017"
@@ -361,15 +382,30 @@ services:
 
   # Mensajería de los eventos. En http://localhost:15672 se ven las colas, incluida la de errores.
   rabbitmq:
+    restart: unless-stopped
     image: rabbitmq:3-management
+    # RabbitMQ guarda sus datos bajo el nombre del host. Con un nombre fijo y un volumen, las colas y los
+    # mensajes que esperaban sobreviven aunque el contenedor se recree.
+    hostname: rabbitmq
     ports:
       - "127.0.0.1:15672:15672"
     environment:
       RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
       RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    # RabbitMQ tarda unos 40 segundos en aceptar conexiones. Sin este chequeo, docker compose ps lo mostraba
+    # andando desde el primer segundo y los servicios arrancaban antes y reintentaban hasta que estuviera.
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
 
   # Búsqueda del catálogo. Arranca con el índice productos creado; los campos y los productos los carga Inventario.
   solr:
+    restart: unless-stopped
     image: solr:9
     command:
       - solr-precreate
@@ -387,9 +423,11 @@ services:
 
   # Caché de Sucursales y Usuarios. No guarda nada en disco: si se reinicia, arranca vacía.
   memcached:
+    restart: unless-stopped
     image: memcached:1.6-alpine
 
   prometheus:
+    restart: unless-stopped
     image: prom/prometheus:v3.7.3
     command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus"]
     ports:
@@ -406,14 +444,15 @@ services:
       - inventario2
 
   grafana:
+    restart: unless-stopped
     image: grafana/grafana:latest
     ports:
       - "3000:3000"
     environment:
-      GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?falta GRAFANA_ADMIN_USER en .env}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?falta GRAFANA_ADMIN_PASSWORD en .env}
       # Clave del usuario de solo lectura grafana_reader.
-      GRAFANA_MYSQL_PASSWORD: grafana_demo
+      GRAFANA_MYSQL_PASSWORD: ${GRAFANA_MYSQL_PASSWORD:?falta GRAFANA_MYSQL_PASSWORD en .env}
       # Nombre de la base de logs, para el datasource de Grafana.
       LOGS_DB_NAME: ${LOGS_DB_NAME}
     volumes:
@@ -428,6 +467,7 @@ services:
 
 volumes:
   mysql_usuarios_data:
+  rabbitmq_data:
   mysql_sucursales_data:
   mongo_transferencias_data:
   solr_data:

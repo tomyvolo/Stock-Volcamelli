@@ -17,6 +17,9 @@ var httpRequests = promauto.NewCounterVec(prometheus.CounterOpts{
 var requestDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
 	Name: "request_duration_seconds",
 	Help: "Duración de las respuestas HTTP en segundos.",
+	// Los rangos que trae Prometheus empiezan en 5 ms, y estas consultas tardan alrededor de 1 ms:
+	// sumamos rangos chicos para poder calcular el p95 con y sin caché.
+	Buckets: []float64{0.0002, 0.0004, 0.0006, 0.0008, 0.001, 0.0015, 0.002, 0.003, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10},
 }, []string{"route", "status"})
 
 // Con estos tres contadores Grafana calcula el porcentaje de aciertos de la caché.

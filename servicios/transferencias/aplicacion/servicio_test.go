@@ -134,8 +134,8 @@ func TestCrear_SinStock(t *testing.T) {
 	}
 }
 
-// CA-03, CA-04 y CA-05: misma sucursal, sucursal inexistente, hora pasada y hora que Rumbo no puede
-// reservar se rechazan sin reservar.
+// CA-03, CA-04 y CA-05: cantidad en 0, misma sucursal, sucursal inexistente, hora pasada y hora que Rumbo
+// no puede reservar se rechazan sin reservar.
 func TestCrear_PedidosInvalidos(t *testing.T) {
 	ayer := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
 	enDosMeses := time.Date(2027, 1, 2, 10, 0, 0, 0, time.UTC)
@@ -144,6 +144,7 @@ func TestCrear_PedidosInvalidos(t *testing.T) {
 		cambiar  func(p *Pedido)
 		esperado error
 	}{
+		{"cantidad en 0", func(p *Pedido) { p.Cantidad = 0 }, dominio.ErrCantidadInvalida},
 		{"misma sucursal", func(p *Pedido) { p.DestinoID = 1 }, dominio.ErrMismaSucursal},
 		{"sucursal inexistente", func(p *Pedido) { p.DestinoID = 9 }, ErrSucursalInexistente},
 		{"hora pasada", func(p *Pedido) { p.HoraLlegada = &ayer }, dominio.ErrHoraPasada},
@@ -527,6 +528,28 @@ func TestCancelar_AntesDeReservar(t *testing.T) {
 	}
 	if !slices.Contains(e.eventos.tipos(transferencia.ID), puertos.TrasladoCancelado) {
 		t.Errorf("Se esperaba TrasladoCancelado, pero se publicó: %v", e.eventos.tipos(transferencia.ID))
+	}
+}
+
+// Un vendedor de la sucursal 3 no puede cancelar una transferencia de la 1 a la 2, y no cambia nada. El
+// director sí puede cancelar cualquiera.
+func TestCancelar_SinPermiso(t *testing.T) {
+	e := nuevoEscenario()
+	transferencia, _ := e.servicio.Crear(pedido(4), vendedor1, "track-1")
+	otro := Usuario{ID: 5, Rol: "VENDEDOR", SucursalID: sucursal(3)}
+
+	_, err := e.servicio.Cancelar(transferencia.ID, otro, "No es mía")
+
+	if !errors.Is(err, ErrSinPermiso) {
+		t.Fatalf("Se esperaba ErrSinPermiso, pero se obtuvo: %v", err)
+	}
+	if transferencia.Estado != dominio.Reservada || slices.Contains(e.eventos.tipos(transferencia.ID), puertos.TrasladoCancelado) {
+		t.Errorf("Sin permiso no tenía que cambiar nada, pero quedó %s con los eventos %v", transferencia.Estado, e.eventos.tipos(transferencia.ID))
+	}
+
+	director := Usuario{ID: 1, Rol: "DIRECTOR"}
+	if _, err := e.servicio.Cancelar(transferencia.ID, director, "Lo pide el director"); err != nil || transferencia.Estado != dominio.Cancelada {
+		t.Errorf("El director tenía que poder cancelarla, pero quedó %s (%v)", transferencia.Estado, err)
 	}
 }
 
