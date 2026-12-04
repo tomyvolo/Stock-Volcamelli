@@ -47,7 +47,7 @@ flowchart TB
     Q --> I
     Q --> TR
     I -->|"Búsqueda del catálogo"| S
-    US -->|"Caché de usuarios por sucursal"| M
+    US -->|"Caché de la lista de usuarios"| M
     BS -->|"Caché de sucursales"| M
     TS -->|"Reservar, seguir y cancelar"| R
     A -->|"Pregunta y herramientas"| LLM

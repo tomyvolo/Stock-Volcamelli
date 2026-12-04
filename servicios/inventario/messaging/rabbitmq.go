@@ -5,10 +5,19 @@ import (
 	"log"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
 	amqp "github.com/rabbitmq/amqp091-go"
 )
 
 const stage = "inventario"
+
+// deadLetters cuenta los mensajes que mandamos a la cola de errores. La alerta "Cola de errores con
+// mensajes" de Grafana mira este contador (ADR-011).
+var deadLetters = promauto.NewCounter(prometheus.CounterOpts{
+	Name: "dead_letters_total",
+	Help: "Mensajes rechazados que RabbitMQ pasó a la cola de errores.",
+})
 
 // Cuánto esperamos antes de volver a conectar con RabbitMQ, o antes de devolver a la cola un evento
 // que falló por algo pasajero (por ejemplo, MySQL no respondió).
@@ -90,6 +99,7 @@ func ack(delivery amqp.Delivery) {
 
 // reject rechaza el mensaje sin volver a encolarlo: RabbitMQ lo pasa a la cola de errores.
 func reject(delivery amqp.Delivery) {
+	deadLetters.Inc()
 	if err := delivery.Nack(false, false); err != nil {
 		log.Printf("no se pudo enviar el NACK: %v", err)
 	}

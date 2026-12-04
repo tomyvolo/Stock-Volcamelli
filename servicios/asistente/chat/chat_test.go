@@ -139,6 +139,20 @@ func TestChat_ErrorDeLaHerramienta(t *testing.T) {
 	}
 }
 
+// Si el modelo termina sin texto después de un error de la herramienta, el usuario no ve una respuesta vacía.
+func TestChat_RespuestaVacia(t *testing.T) {
+	for _, texto := range []string{"", "  \n"} {
+		m := &fakeModel{answers: []model.Message{asksFor(toolCall("c1", "consultar_stock", `{"branchId":1}`)), says(texto)}}
+		tl := &fakeTools{results: map[string]string{"consultar_stock": "La búsqueda no está disponible."}, errors: map[string]bool{"consultar_stock": true}}
+
+		reply, err := newService(m, tl).Chat(context.Background(), token, "track-1", question)
+
+		if err != nil || reply.Message != NotSolved {
+			t.Errorf("Con la respuesta %q se esperaba %q, pero se obtuvo %+v (%v)", texto, NotSolved, reply, err)
+		}
+	}
+}
+
 // Si el modelo sigue pidiendo herramientas, a las 5 vueltas se corta.
 func TestChat_LimiteDeVueltas(t *testing.T) {
 	m := &fakeModel{}

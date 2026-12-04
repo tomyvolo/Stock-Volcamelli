@@ -172,8 +172,18 @@ func setHeaders(ctx *gin.Context, request *http.Request, trackID string) {
 	}
 }
 
+// StatusClientClosed es el código que usa NGINX cuando el cliente se va antes de recibir la respuesta.
+const StatusClientClosed = 499
+
 // unavailable responde 503. Nunca respondemos stock cero ni una lista vacía, porque parecería un dato real.
+// Si el que se fue es el navegador (cambió de pantalla o cerró la pestaña), el servicio no falló: lo anotamos
+// como información y respondemos 499, así no cuenta como error en los logs ni en las métricas.
 func (p *Proxy) unavailable(ctx *gin.Context, trackID, reason string) {
+	if ctx.Request.Context().Err() != nil {
+		p.Logs.Write(trackID, "gateway", "info", "el navegador se fue antes de la respuesta: "+reason)
+		ctx.AbortWithStatus(StatusClientClosed)
+		return
+	}
 	p.Logs.Write(trackID, "gateway", "error", reason)
 	ctx.JSON(http.StatusServiceUnavailable, utils.ErrorResponse(utils.CodeServiceUnavailable, "El servicio no está disponible. Probá de nuevo en unos minutos."))
 }

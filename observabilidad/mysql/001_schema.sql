@@ -1,5 +1,5 @@
 -- La imagen oficial ejecuta este archivo al crear el volumen por primera vez.
--- created_at se completa en MySQL; cada fila representa un evento de la app.
+-- created_at lo pone cada servicio al escribir el log; cada fila representa un evento de la app.
 CREATE TABLE IF NOT EXISTS app_logs (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
     created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
@@ -12,7 +12,4 @@ CREATE TABLE IF NOT EXISTS app_logs (
     INDEX idx_app_logs_stage (stage)
 );
 
--- Grafana solo necesita leer los logs. El usuario de la app puede escribirlos.
--- MySQL corre este archivo dentro de la base de logs, así que app_logs no lleva el nombre de la base.
-CREATE USER IF NOT EXISTS 'grafana_reader'@'%' IDENTIFIED BY 'grafana_demo';
-GRANT SELECT ON app_logs TO 'grafana_reader'@'%';
+-- El usuario de solo lectura de Grafana lo crea 002_grafana_reader.sh, porque su clave sale del .env.

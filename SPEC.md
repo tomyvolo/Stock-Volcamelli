@@ -27,7 +27,7 @@ El sistema permite:
 - Buscar en el catálogo por texto y proveedor, con los resultados ordenados por relevancia o por nombre.
 - Ver los productos con stock bajo (5 unidades disponibles o menos) de una sucursal.
 - Que otro grupo consulte nuestro catálogo y stock mediante un contrato.
-- Consultar stock, buscar productos, crear transferencias y ver su estado conversando con un asistente desde el frontend. Las transferencias que pide el asistente se crean solo si el usuario las confirma.
+- Consultar stock, sucursales y los movimientos de un producto, buscar productos, listar transferencias, crearlas y ver su estado conversando con un asistente desde el frontend. Las transferencias que pide el asistente se crean solo si el usuario las confirma.
 - Ver los cambios de stock y de estado de las transferencias en el momento, sin recargar la pantalla.
 
 ## 4. Actores

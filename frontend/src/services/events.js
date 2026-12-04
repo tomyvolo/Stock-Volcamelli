@@ -31,13 +31,20 @@ export function parseEvents(buffer) {
 // Authorization, así que usamos fetch y leemos la respuesta a medida que llega (ADR-019).
 // Si se corta, reconecta esperando cada vez más y llama a onStatus(true) al volver, para que las pantallas
 // recarguen lo que se perdió. Devuelve una función para cerrarla.
+//
+// Mientras la pestaña está en segundo plano la conexión queda cerrada. El navegador abre como mucho 6
+// conexiones a un mismo servidor y cada pestaña ocupa una con esta: con 5 pestañas abiertas, las nuevas
+// se quedaban sin conexión para la API. Al volver a la pestaña se abre de nuevo y la pantalla recarga.
 export function openEvents(onEvent, onStatus) {
   let closed = false;
   let controller = null;
   let wait = 1000;
+  let running = false;
 
   async function connect() {
-    while (!closed) {
+    if (running) return;
+    running = true;
+    while (!closed && !document.hidden) {
       controller = new AbortController();
       try {
         const res = await fetch("/api/events", {
@@ -47,6 +54,7 @@ export function openEvents(onEvent, onStatus) {
         if (res.status === 401) {
           // El token venció: el resto de la app ya manda al login.
           onStatus(false);
+          running = false;
           return;
         }
         if (!res.ok || !res.body) throw new Error(`respondió ${res.status}`);
@@ -65,18 +73,31 @@ export function openEvents(onEvent, onStatus) {
           parsed.events.forEach(onEvent);
         }
       } catch {
-        // Se cortó o no conectó: probamos de nuevo más abajo.
+        // Se cortó, no conectó o la cerramos porque la pestaña pasó a segundo plano.
       }
-      if (closed) return;
+      if (closed) break;
       onStatus(false);
+      if (document.hidden) break;
       await new Promise((resolve) => setTimeout(resolve, wait));
       wait = Math.min(wait * 2, MAX_WAIT);
     }
+    running = false;
   }
 
+  function onVisibilityChange() {
+    if (document.hidden) {
+      controller?.abort();
+    } else {
+      wait = 1000;
+      connect();
+    }
+  }
+
+  document.addEventListener("visibilitychange", onVisibilityChange);
   connect();
   return () => {
     closed = true;
+    document.removeEventListener("visibilitychange", onVisibilityChange);
     controller?.abort();
   };
 }

@@ -1,6 +1,9 @@
 package stock
 
 import (
+	"errors"
+
+	"github.com/go-sql-driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -13,11 +16,27 @@ type StockChangesMySQL struct {
 	DB *gorm.DB
 }
 
+// deadlockAttempts es cuántas veces corremos una transacción que MySQL canceló por un deadlock.
+const deadlockAttempts = 3
+
 // Transaction le pasa a fn un repositorio que usa la transacción en vez de la conexión normal.
+//
+// Si MySQL la cancela por un deadlock (error 1213), la vuelve a correr entera, hasta 3 veces. Pasa con
+// reservas al mismo tiempo: buscar una reserva que todavía no existe con FOR UPDATE bloquea también el
+// hueco donde iría, y dos transacciones que esperan para insertar en el mismo hueco se traban entre sí.
+// MySQL cancela una y deshace todo lo que hizo, así que repetirla es seguro.
 func (repo StockChangesMySQL) Transaction(fn func(tx StockChangesRepo) error) error {
-	return repo.DB.Transaction(func(tx *gorm.DB) error {
-		return fn(StockChangesMySQL{DB: tx})
-	})
+	var err error
+	for attempt := 1; attempt <= deadlockAttempts; attempt++ {
+		err = repo.DB.Transaction(func(tx *gorm.DB) error {
+			return fn(StockChangesMySQL{DB: tx})
+		})
+		var mysqlErr *mysql.MySQLError
+		if !errors.As(err, &mysqlErr) || mysqlErr.Number != 1213 {
+			return err
+		}
+	}
+	return err
 }
 
 // LockStock bloquea la fila en MySQL y no en memoria, porque hay dos instancias de Inventario.

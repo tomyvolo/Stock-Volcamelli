@@ -31,7 +31,7 @@ Inventario suma una pieza que se ubica igual que los controllers, porque es otra
 ```text
 servicios/inventario/
 ├── main.go         → arranque: arma repositorios, services y controllers
-├── controllers/    → HTTP, una carpeta por entidad (products, stock, adjustments)
+├── controllers/    → HTTP, una carpeta por entidad (products, stock, reservations)
 ├── messaging/      → RabbitMQ: el consumidor de los eventos de Transferencias y la publicación de los de Inventario
 ├── services/       → reglas de negocio
 ├── repositories/   → MySQL y Solr, cada uno con su interfaz y su mock

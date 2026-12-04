@@ -46,6 +46,9 @@ func main() {
 		memcachedClient := memcache.New(memcachedAddr)
 		// Si Memcached no responde rápido, preferimos ir a MySQL antes que hacer esperar la consulta.
 		memcachedClient.Timeout = 100 * time.Millisecond
+		// Por defecto el cliente guarda solo 2 conexiones abiertas: con muchos pedidos a la vez, casi cada consulta
+		// abría y cerraba una conexión nueva y la caché salía más lenta que MySQL. Con 100 se reutilizan.
+		memcachedClient.MaxIdleConns = 100
 		usersRepository = usersRepo.UsersMemcached{Client: memcachedClient, NextRepo: mysqlRepository}
 		log.Printf("caché de usuarios en Memcached (%s)", memcachedAddr)
 	} else {
