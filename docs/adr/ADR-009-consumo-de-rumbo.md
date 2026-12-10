@@ -4,7 +4,7 @@
 Aceptado.
 
 ## Contexto
-Para trasladar mercadería entre sucursales usamos Rumbo, el servicio de traslados de otro grupo. Lo consumimos en su versión 4.0.1, publicada en `https://rumbo-gateway.onrender.com`. Su contrato ("Reservar traslado") funciona así: se pide un token, se consulta qué franjas horarias tienen lugar y se reserva una. La respuesta es definitiva en el momento, o sea que el traslado queda `PROGRAMADO` o la franja no tiene lugar y hay que elegir otra. Nadie de Rumbo revisa el pedido ni propone otro horario. Después el traslado avanza hasta que llega a destino, y como Rumbo no avisa los cambios, hay que consultarlos.
+Para trasladar mercadería entre sucursales usamos Rumbo, el servicio de traslados de otro grupo. Consumimos su contrato 5.0.0 en `https://rumbo-gateway-fkqv.onrender.com`. Pedimos un token, consultamos qué franjas tienen lugar y reservamos una. Con `201 PENDIENTE` la franja ya está tomada. Rumbo pasa a `PROGRAMADO` cuando publica la reserva internamente. Para seguir el viaje consultamos los cambios en Rumbo.
 
 Las franjas son de 2 horas entre las 8 y las 20, hora de Argentina. Se reservan con al menos 2 horas de anticipación y hasta 30 días adelante, y cada franja tiene un cupo de traslados que comparten todos los grupos que usan Rumbo.
 
@@ -42,14 +42,14 @@ Le mandamos a Rumbo:
 
 Como `Idempotency-Key` usamos el id de la transferencia junto con el inicio de la franja. Antes de mandar el pedido guardamos la franja elegida, así un reintento usa la misma franja y la misma clave, y Rumbo no reserva dos veces aunque el primer pedido le haya llegado y no nos hayamos enterado. Si la franja ya no tiene lugar, la siguiente es otra franja y por eso lleva otra clave, como pide el contrato.
 
-Rumbo responde `201` con el traslado `PROGRAMADO`. Guardamos su id y la franja, y la transferencia pasa a `PROGRAMADA`.
+Al recibir `201 PENDIENTE` guardamos el id y la franja, y la transferencia pasa a `PROGRAMADA` en Stock Volcamelli. Con el id guardado, el proceso de fondo ya puede cancelar esa reserva y deja de enviar el POST de alta. Repetir el POST con la misma clave devuelve la respuesta original, por lo que consultamos los cambios vía GET.
 
 ### Cómo seguimos la transferencia
 Cada 60 segundos consultamos los cambios desde la última fecha que procesamos y guardamos la nueva fecha. Cada traslado lo reconocemos por su `referencia_externa`. El adaptador de Rumbo traduce sus estados a los nuestros así:
 
 | En Rumbo | Nuestro estado | Qué pasa con el stock |
 |---|---|---|
-| `PROGRAMADO` o `ASIGNADO` | `PROGRAMADA` | Sigue reservado. Mostramos la franja en la que llega |
+| `PENDIENTE`, `PROGRAMADO` o `ASIGNADO` | `PROGRAMADA` | Sigue reservado. Mostramos la franja en la que llega |
 | `EN_CURSO` | `EN_CURSO` | Sigue reservado. Si Rumbo informa una demora, la mostramos |
 | `COMPLETADO` | `COMPLETADA` | Publicamos `TrasladoCompletado` e Inventario pasa el stock al destino |
 | `CANCELADO` | `CANCELADA` | Publicamos `TrasladoCancelado` e Inventario libera la reserva |

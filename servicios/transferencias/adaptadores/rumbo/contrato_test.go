@@ -125,7 +125,7 @@ func revisarDisponibilidad(datos map[string]any) []string {
 }
 
 // estadosDeRumbo son los estados de un traslado que están en el contrato y sabemos traducir.
-var estadosDeRumbo = []string{"PROGRAMADO", "ASIGNADO", "EN_CURSO", "COMPLETADO", "CANCELADO", "NO_REALIZADO", "INTERRUMPIDO"}
+var estadosDeRumbo = []string{"PENDIENTE", "PROGRAMADO", "ASIGNADO", "EN_CURSO", "COMPLETADO", "CANCELADO", "NO_REALIZADO", "INTERRUMPIDO"}
 
 // revisarListaDeTraslados revisa que la lista traiga resultados y total, y cada traslado los campos
 // obligatorios y un estado que sabemos traducir.

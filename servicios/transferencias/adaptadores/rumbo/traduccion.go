@@ -36,7 +36,8 @@ func traducir(tr traslado) (dominio.Novedad, error) {
 	}
 
 	switch tr.Estado {
-	case "PROGRAMADO", "ASIGNADO":
+	case "PENDIENTE", "PROGRAMADO", "ASIGNADO":
+		// Desde el contrato 5.0.0, PENDIENTE ya confirma la franja y permite cancelar.
 		n.Estado = dominio.Programada
 	case "EN_CURSO":
 		n.Estado = dominio.EnCurso
